@@ -17,6 +17,8 @@ env:
   VAULT_SECRET_PREFIX: ${{ secrets.VAULT_SECRET_PREFIX }}
   RELEASE_PIPELINE: ${{ github.ref == 'refs/heads/main' && 'production' || 'gated' }}
   ARTIFACT_DIR: artifacts
+  # Self-hosted runner shared volume — survives job handoff when Actions artifact quota is exhausted.
+  SHARED_ARTIFACT_DIR: /runner-work/ci-artifacts/${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   project:
@@ -94,15 +96,30 @@ jobs:
       group: ci-${{ github.workflow }}-${{ github.ref }}-build
       cancel-in-progress: true
     timeout-minutes: 30
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/ensure-powershell-yaml
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 build
+      - id: publish
+        name: Publish build artifact (shared volume)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$SHARED_ARTIFACT_DIR" "$ARTIFACT_DIR"
+          test -f "$ARTIFACT_DIR/build-artifact.json"
+          cp "$ARTIFACT_DIR/build-artifact.json" "$SHARED_ARTIFACT_DIR/build-artifact.json"
+          image="$(pwsh -NoProfile -Command '(Get-Content (Join-Path $env:ARTIFACT_DIR "build-artifact.json") -Raw | ConvertFrom-Json).image')"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "Published build-artifact to $SHARED_ARTIFACT_DIR"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}/build-artifact.json
           if-no-files-found: error
+          retention-days: 1
 
   syft:
     needs: [build, project]
@@ -115,23 +132,46 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Restore build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          if [[ -f "$SHARED_ARTIFACT_DIR/build-artifact.json" ]]; then
+            cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
+          $path = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
+          if (-not (Test-Path $path)) { throw "[!] build-artifact.json missing after restore" }
+          $artifact = Get-Content $path -Raw | ConvertFrom-Json
           "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV
           docker pull $artifact.image
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 syft
+      - name: Publish syft SBOM (shared volume)
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$SHARED_ARTIFACT_DIR"
+          if [[ -f "$ARTIFACT_DIR/sbom.cyclonedx.json" ]]; then
+            cp "$ARTIFACT_DIR/sbom.cyclonedx.json" "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json"
+            echo "Published sbom to $SHARED_ARTIFACT_DIR"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
+        continue-on-error: true
         with:
           name: syft-sbom
           path: ${{ env.ARTIFACT_DIR }}/sbom.cyclonedx.json
           if-no-files-found: ignore
+          retention-days: 1
 
   grype:
     needs: [syft, project]
@@ -144,7 +184,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Restore syft SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          if [[ -f "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json" ]]; then
+            cp "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json" "$ARTIFACT_DIR/sbom.cyclonedx.json"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
         with:
           name: syft-sbom
           path: ${{ env.ARTIFACT_DIR }}
@@ -161,14 +210,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Restore build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          if [[ -f "$SHARED_ARTIFACT_DIR/build-artifact.json" ]]; then
+            cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
+          $path = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
+          if (-not (Test-Path $path)) { throw "[!] build-artifact.json missing after restore" }
+          $artifact = Get-Content $path -Raw | ConvertFrom-Json
           "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV
           docker pull $artifact.image
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 trivy
@@ -184,14 +244,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Restore build artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          if [[ -f "$SHARED_ARTIFACT_DIR/build-artifact.json" ]]; then
+            cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
+          $path = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
+          if (-not (Test-Path $path)) { throw "[!] build-artifact.json missing after restore" }
+          $artifact = Get-Content $path -Raw | ConvertFrom-Json
           if ($artifact.image) { "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV }
       - name: Skip stale deploys
         id: deploy-check
