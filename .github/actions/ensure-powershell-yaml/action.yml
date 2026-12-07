@@ -1,0 +1,15 @@
+name: Ensure powershell-yaml
+description: Install powershell-yaml if missing on the runner
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure powershell-yaml
+      shell: pwsh
+      run: |
+        if (-not (Get-Module -ListAvailable powershell-yaml)) {
+          Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -ErrorAction Stop
+          Write-Host '[+] installed powershell-yaml'
+        } else {
+          Write-Host '[=] powershell-yaml present'
+        }

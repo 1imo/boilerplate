@@ -7,5 +7,4 @@
 !.env.shared.example
 testing/k6/.env
 !testing/k6/.env.example
-settings.cfg
 !settings.cfg.example
