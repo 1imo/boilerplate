@@ -41,8 +41,12 @@ class Syft {
         $doc = Get-Content $Report -Raw | ConvertFrom-Json
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($v in @($doc.vulnerabilities)) {
-            $sev = [string]$v.ratings[0].severity
+            $sev = ''
+            if ($null -ne $v.ratings -and @($v.ratings).Count -gt 0) {
+                $sev = [string]$v.ratings[0].severity
+            }
             if (-not $sev) { $sev = [string]$v.severity }
+            if (-not $sev) { $sev = 'unknown' }
             $id = [string]$v.id
             $desc = [string]$v.description
             if ($desc.Length -gt 60) { $desc = $desc.Substring(0, 57) + '...' }
