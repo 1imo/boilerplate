@@ -17,7 +17,7 @@ env:
   VAULT_SECRET_PREFIX: ${{ secrets.VAULT_SECRET_PREFIX }}
   RELEASE_PIPELINE: ${{ github.ref == 'refs/heads/main' && 'production' || 'gated' }}
   ARTIFACT_DIR: artifacts
-  # Self-hosted runner shared volume — survives job handoff when Actions artifact quota is exhausted.
+  # Self-hosted runner shared volume — GitHub artifacts are not used.
   SHARED_ARTIFACT_DIR: /runner-work/ci-artifacts/${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
@@ -113,13 +113,6 @@ jobs:
           image="$(pwsh -NoProfile -Command '(Get-Content (Join-Path $env:ARTIFACT_DIR "build-artifact.json") -Raw | ConvertFrom-Json).image')"
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "Published build-artifact to $SHARED_ARTIFACT_DIR"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        continue-on-error: true
-        with:
-          name: build-artifact
-          path: ${{ env.ARTIFACT_DIR }}/build-artifact.json
-          if-no-files-found: error
-          retention-days: 1
 
   syft:
     needs: [build, project]
@@ -137,14 +130,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$ARTIFACT_DIR"
-          if [[ -f "$SHARED_ARTIFACT_DIR/build-artifact.json" ]]; then
-            cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
-          fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        continue-on-error: true
-        with:
-          name: build-artifact
-          path: ${{ env.ARTIFACT_DIR }}
+          test -f "$SHARED_ARTIFACT_DIR/build-artifact.json"
+          cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
       - name: Inject release image
         shell: pwsh
         run: |
@@ -160,18 +147,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$SHARED_ARTIFACT_DIR"
-          if [[ -f "$ARTIFACT_DIR/sbom.cyclonedx.json" ]]; then
-            cp "$ARTIFACT_DIR/sbom.cyclonedx.json" "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json"
-            echo "Published sbom to $SHARED_ARTIFACT_DIR"
-          fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        continue-on-error: true
-        with:
-          name: syft-sbom
-          path: ${{ env.ARTIFACT_DIR }}/sbom.cyclonedx.json
-          if-no-files-found: ignore
-          retention-days: 1
+          test -f "$ARTIFACT_DIR/sbom.cyclonedx.json"
+          cp "$ARTIFACT_DIR/sbom.cyclonedx.json" "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json"
+          echo "Published sbom to $SHARED_ARTIFACT_DIR"
 
   grype:
     needs: [syft, project]
@@ -189,14 +167,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$ARTIFACT_DIR"
-          if [[ -f "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json" ]]; then
-            cp "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json" "$ARTIFACT_DIR/sbom.cyclonedx.json"
-          fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        continue-on-error: true
-        with:
-          name: syft-sbom
-          path: ${{ env.ARTIFACT_DIR }}
+          test -f "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json"
+          cp "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json" "$ARTIFACT_DIR/sbom.cyclonedx.json"
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 grype
 
   trivy:
@@ -215,14 +187,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$ARTIFACT_DIR"
-          if [[ -f "$SHARED_ARTIFACT_DIR/build-artifact.json" ]]; then
-            cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
-          fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        continue-on-error: true
-        with:
-          name: build-artifact
-          path: ${{ env.ARTIFACT_DIR }}
+          test -f "$SHARED_ARTIFACT_DIR/build-artifact.json"
+          cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
       - name: Inject release image
         shell: pwsh
         run: |
@@ -249,14 +215,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$ARTIFACT_DIR"
-          if [[ -f "$SHARED_ARTIFACT_DIR/build-artifact.json" ]]; then
-            cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
-          fi
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        continue-on-error: true
-        with:
-          name: build-artifact
-          path: ${{ env.ARTIFACT_DIR }}
+          test -f "$SHARED_ARTIFACT_DIR/build-artifact.json"
+          cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
       - name: Inject release image
         shell: pwsh
         run: |
