@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 env:
   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -17,8 +18,6 @@ env:
   VAULT_SECRET_PREFIX: ${{ secrets.VAULT_SECRET_PREFIX }}
   RELEASE_PIPELINE: ${{ github.ref == 'refs/heads/main' && 'production' || 'gated' }}
   ARTIFACT_DIR: artifacts
-  # Self-hosted runner shared volume — GitHub artifacts are not used.
-  SHARED_ARTIFACT_DIR: /runner-work/ci-artifacts/${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   project:
@@ -49,7 +48,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Ensure powershell-yaml
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 gitleaks
 
   unit-test:
@@ -61,7 +65,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Ensure powershell-yaml
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 unit-test
 
   semgrep:
@@ -73,7 +82,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Ensure powershell-yaml
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 semgrep
 
   sonar:
@@ -85,7 +99,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
+      - name: Ensure powershell-yaml
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 sonar
 
   build:
@@ -96,23 +115,20 @@ jobs:
       group: ci-${{ github.workflow }}-${{ github.ref }}-build
       cancel-in-progress: true
     timeout-minutes: 30
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
-      - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 build
-      - id: publish
-        name: Publish build artifact (shared volume)
-        shell: bash
+      - name: Ensure powershell-yaml
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p "$SHARED_ARTIFACT_DIR" "$ARTIFACT_DIR"
-          test -f "$ARTIFACT_DIR/build-artifact.json"
-          cp "$ARTIFACT_DIR/build-artifact.json" "$SHARED_ARTIFACT_DIR/build-artifact.json"
-          image="$(pwsh -NoProfile -Command '(Get-Content (Join-Path $env:ARTIFACT_DIR "build-artifact.json") -Raw | ConvertFrom-Json).image')"
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "Published build-artifact to $SHARED_ARTIFACT_DIR"
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
+      - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 build
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: build-artifact
+          path: ${{ env.ARTIFACT_DIR }}/build-artifact.json
+          if-no-files-found: error
 
   syft:
     needs: [build, project]
@@ -124,32 +140,34 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
-      - name: Restore build artifact
-        shell: bash
+      - name: Ensure powershell-yaml
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p "$ARTIFACT_DIR"
-          test -f "$SHARED_ARTIFACT_DIR/build-artifact.json"
-          cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: build-artifact
+          path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $path = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
-          if (-not (Test-Path $path)) { throw "[!] build-artifact.json missing after restore" }
-          $artifact = Get-Content $path -Raw | ConvertFrom-Json
+          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
           "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV
           docker pull $artifact.image
+          if ($LASTEXITCODE -ne 0) {
+            docker image inspect $artifact.image | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $($artifact.image)" }
+            Write-Host "[i] using local image $($artifact.image) (registry pull unavailable)"
+          }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 syft
-      - name: Publish syft SBOM (shared volume)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$SHARED_ARTIFACT_DIR"
-          test -f "$ARTIFACT_DIR/sbom.cyclonedx.json"
-          cp "$ARTIFACT_DIR/sbom.cyclonedx.json" "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json"
-          echo "Published sbom to $SHARED_ARTIFACT_DIR"
+        with:
+          name: syft-sbom
+          path: ${{ env.ARTIFACT_DIR }}/sbom.cyclonedx.json
+          if-no-files-found: ignore
 
   grype:
     needs: [syft, project]
@@ -161,14 +179,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
-      - name: Restore syft SBOM
-        shell: bash
+      - name: Ensure powershell-yaml
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p "$ARTIFACT_DIR"
-          test -f "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json"
-          cp "$SHARED_ARTIFACT_DIR/sbom.cyclonedx.json" "$ARTIFACT_DIR/sbom.cyclonedx.json"
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: syft-sbom
+          path: ${{ env.ARTIFACT_DIR }}
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 grype
 
   trivy:
@@ -181,23 +201,77 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
-      - name: Restore build artifact
-        shell: bash
+      - name: Ensure powershell-yaml
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p "$ARTIFACT_DIR"
-          test -f "$SHARED_ARTIFACT_DIR/build-artifact.json"
-          cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: build-artifact
+          path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $path = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
-          if (-not (Test-Path $path)) { throw "[!] build-artifact.json missing after restore" }
-          $artifact = Get-Content $path -Raw | ConvertFrom-Json
+          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
           "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV
           docker pull $artifact.image
+          if ($LASTEXITCODE -ne 0) {
+            docker image inspect $artifact.image | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $($artifact.image)" }
+            Write-Host "[i] using local image $($artifact.image) (registry pull unavailable)"
+          }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 trivy
+
+  # Legacy commit-status aggregate. Quality gates that poll
+  # GET /repos/.../commits/{sha}/status see pending+empty when only Checks exist.
+  ci-status:
+    name: ci-status
+    needs: [project, gitleaks, unit-test, semgrep, sonar, build, syft, grype, trivy]
+    if: always() && !cancelled()
+    runs-on: self-hosted
+    permissions:
+      contents: read
+      statuses: write
+    timeout-minutes: 5
+    steps:
+      - name: Publish legacy commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS_JSON: ${{ toJson(needs) }}
+        shell: pwsh
+        run: |
+          $needs = $env:NEEDS_JSON | ConvertFrom-Json
+          $required = @('project', 'gitleaks', 'unit-test', 'semgrep', 'sonar', 'build')
+          $service = @('syft', 'grype', 'trivy')
+          $failed = [System.Collections.Generic.List[string]]::new()
+          foreach ($name in $required) {
+            $r = [string]$needs.$name.result
+            if ($r -ne 'success') { [void]$failed.Add("$name=$r") }
+          }
+          $projType = [string]$needs.project.outputs.type
+          if ($projType -eq 'service') {
+            foreach ($name in $service) {
+              $r = [string]$needs.$name.result
+              if ($r -ne 'success') { [void]$failed.Add("$name=$r") }
+            }
+          }
+          $state = if ($failed.Count -eq 0) { 'success' } else { 'failure' }
+          $desc = if ($failed.Count -eq 0) { 'CI checks passed' } else { 'CI failed: ' + ($failed -join ', ') }
+          if ($desc.Length -gt 140) { $desc = $desc.Substring(0, 140) }
+          $payload = @{
+            state       = $state
+            context     = 'ci/aggregate'
+            description = $desc
+            target_url  = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          } | ConvertTo-Json
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA"
+          Invoke-RestMethod -Method Post -Uri $uri `
+            -Headers @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json' } `
+            -ContentType 'application/json' -Body $payload | Out-Null
+          Write-Host "[+] commit status ci/aggregate=$state"
+          if ($state -ne 'success') { exit 1 }
 
   deploy:
     if: ${{ !cancelled() && github.event_name != 'schedule' && github.ref == 'refs/heads/main' && needs.build.result == 'success' && (needs.project.outputs.type == 'package' || (needs.syft.result == 'success' && needs.grype.result == 'success' && needs.trivy.result == 'success')) }}
@@ -209,20 +283,20 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/ensure-powershell-yaml
-      - name: Restore build artifact
-        shell: bash
+      - name: Ensure powershell-yaml
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mkdir -p "$ARTIFACT_DIR"
-          test -f "$SHARED_ARTIFACT_DIR/build-artifact.json"
-          cp "$SHARED_ARTIFACT_DIR/build-artifact.json" "$ARTIFACT_DIR/build-artifact.json"
+          if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
+            Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
+          }
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: build-artifact
+          path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $path = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
-          if (-not (Test-Path $path)) { throw "[!] build-artifact.json missing after restore" }
-          $artifact = Get-Content $path -Raw | ConvertFrom-Json
+          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
           if ($artifact.image) { "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV }
       - name: Skip stale deploys
         id: deploy-check
@@ -239,3 +313,28 @@ jobs:
           "deploy=true" >> $env:GITHUB_OUTPUT
       - if: steps.deploy-check.outputs.deploy == 'true'
         run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 deploy
+      - if: steps.deploy-check.outputs.deploy == 'true'
+        name: Publish GHCR prod and latest
+        env:
+          GHCR_USER: ${{ github.repository_owner }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:RELEASE_IMAGE)) { throw '[!] RELEASE_IMAGE missing' }
+          $repo = $env:GITHUB_REPOSITORY.ToLowerInvariant()
+          $prod = "ghcr.io/${repo}:prod"
+          $latest = "ghcr.io/${repo}:latest"
+          docker image inspect $env:RELEASE_IMAGE | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally: $($env:RELEASE_IMAGE)" }
+          $env:GHCR_TOKEN | docker login ghcr.io --username $env:GHCR_USER --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw '[!] ghcr login failed' }
+          docker tag $env:RELEASE_IMAGE $prod
+          if ($LASTEXITCODE -ne 0) { throw "[!] docker tag failed: $prod" }
+          docker tag $env:RELEASE_IMAGE $latest
+          if ($LASTEXITCODE -ne 0) { throw "[!] docker tag failed: $latest" }
+          docker push $prod
+          if ($LASTEXITCODE -ne 0) { throw "[!] docker push failed: $prod" }
+          docker push $latest
+          if ($LASTEXITCODE -ne 0) { throw "[!] docker push failed: $latest" }
+          Write-Host "[+] published $prod and $latest"
+          if ($LASTEXITCODE -ne 0) { throw '[!] rollout did not become ready' }
