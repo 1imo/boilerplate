@@ -125,6 +125,7 @@ jobs:
           }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 build
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}/build-artifact.json
@@ -147,19 +148,34 @@ jobs:
             Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
           }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
-          "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV
-          docker pull $artifact.image
+          $image = $null
+          $artifactPath = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
+          if (Test-Path -LiteralPath $artifactPath) {
+            $artifact = Get-Content $artifactPath -Raw | ConvertFrom-Json
+            $image = [string]$artifact.image
+          }
+          if ([string]::IsNullOrWhiteSpace($image)) {
+            $project = ''
+            foreach ($line in Get-Content project.cfg) {
+              if ($line -match '^project:\s*(\S+)') { $project = $Matches[1].Trim().Trim('"').Trim("'") }
+            }
+            if ([string]::IsNullOrWhiteSpace($project)) { throw '[!] project name missing for release image fallback' }
+            $image = "pkgs.nottinfra.co.uk/${project}:ci-$($env:GITHUB_SHA)"
+            Write-Host "[i] reconstructed release image $image"
+          }
+          "RELEASE_IMAGE=$image" >> $env:GITHUB_ENV
+          docker pull $image
           if ($LASTEXITCODE -ne 0) {
-            docker image inspect $artifact.image | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $($artifact.image)" }
-            Write-Host "[i] using local image $($artifact.image) (registry pull unavailable)"
+            docker image inspect $image | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $image" }
+            Write-Host "[i] using local image $image (registry pull unavailable)"
           }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 syft
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -186,9 +202,29 @@ jobs:
             Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
           }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        continue-on-error: true
         with:
           name: syft-sbom
           path: ${{ env.ARTIFACT_DIR }}
+      - name: Ensure SBOM
+        shell: pwsh
+        run: |
+          $sbom = Join-Path $env:ARTIFACT_DIR 'sbom.cyclonedx.json'
+          if (Test-Path -LiteralPath $sbom) { return }
+          $project = ''
+          foreach ($line in Get-Content project.cfg) {
+            if ($line -match '^project:\s*(\S+)') { $project = $Matches[1].Trim().Trim('"').Trim("'") }
+          }
+          if ([string]::IsNullOrWhiteSpace($project)) { throw '[!] project name missing for SBOM fallback' }
+          $image = "pkgs.nottinfra.co.uk/${project}:ci-$($env:GITHUB_SHA)"
+          "RELEASE_IMAGE=$image" >> $env:GITHUB_ENV
+          docker pull $image
+          if ($LASTEXITCODE -ne 0) {
+            docker image inspect $image | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $image" }
+          }
+          pwsh ./release/$env:RELEASE_PIPELINE.ps1 syft
+          if ($LASTEXITCODE -ne 0) { throw '[!] syft fallback failed' }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 grype
 
   trivy:
@@ -208,19 +244,34 @@ jobs:
             Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
           }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
-          "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV
-          docker pull $artifact.image
+          $image = $null
+          $artifactPath = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
+          if (Test-Path -LiteralPath $artifactPath) {
+            $artifact = Get-Content $artifactPath -Raw | ConvertFrom-Json
+            $image = [string]$artifact.image
+          }
+          if ([string]::IsNullOrWhiteSpace($image)) {
+            $project = ''
+            foreach ($line in Get-Content project.cfg) {
+              if ($line -match '^project:\s*(\S+)') { $project = $Matches[1].Trim().Trim('"').Trim("'") }
+            }
+            if ([string]::IsNullOrWhiteSpace($project)) { throw '[!] project name missing for release image fallback' }
+            $image = "pkgs.nottinfra.co.uk/${project}:ci-$($env:GITHUB_SHA)"
+            Write-Host "[i] reconstructed release image $image"
+          }
+          "RELEASE_IMAGE=$image" >> $env:GITHUB_ENV
+          docker pull $image
           if ($LASTEXITCODE -ne 0) {
-            docker image inspect $artifact.image | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $($artifact.image)" }
-            Write-Host "[i] using local image $($artifact.image) (registry pull unavailable)"
+            docker image inspect $image | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "[!] image missing locally and pull failed: $image" }
+            Write-Host "[i] using local image $image (registry pull unavailable)"
           }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 trivy
 
@@ -290,14 +341,29 @@ jobs:
             Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
           }
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        continue-on-error: true
         with:
           name: build-artifact
           path: ${{ env.ARTIFACT_DIR }}
       - name: Inject release image
         shell: pwsh
         run: |
-          $artifact = Get-Content "$env:ARTIFACT_DIR/build-artifact.json" -Raw | ConvertFrom-Json
-          if ($artifact.image) { "RELEASE_IMAGE=$($artifact.image)" >> $env:GITHUB_ENV }
+          $image = $null
+          $artifactPath = Join-Path $env:ARTIFACT_DIR 'build-artifact.json'
+          if (Test-Path -LiteralPath $artifactPath) {
+            $artifact = Get-Content $artifactPath -Raw | ConvertFrom-Json
+            $image = [string]$artifact.image
+          }
+          if ([string]::IsNullOrWhiteSpace($image)) {
+            $project = ''
+            foreach ($line in Get-Content project.cfg) {
+              if ($line -match '^project:\s*(\S+)') { $project = $Matches[1].Trim().Trim('"').Trim("'") }
+            }
+            if ([string]::IsNullOrWhiteSpace($project)) { throw '[!] project name missing for release image fallback' }
+            $image = "pkgs.nottinfra.co.uk/${project}:ci-$($env:GITHUB_SHA)"
+            Write-Host "[i] reconstructed release image $image"
+          }
+          "RELEASE_IMAGE=$image" >> $env:GITHUB_ENV
       - name: Skip stale deploys
         id: deploy-check
         shell: pwsh
