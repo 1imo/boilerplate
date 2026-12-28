@@ -124,7 +124,7 @@ jobs:
             Install-Module powershell-yaml -Force -Scope CurrentUser -AllowClobber -Confirm:$false
           }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 build
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         continue-on-error: true
         with:
           name: build-artifact
@@ -178,7 +178,7 @@ jobs:
             Write-Host "[i] using local image $image (registry pull unavailable)"
           }
       - run: pwsh ./release/${{ env.RELEASE_PIPELINE }}.ps1 syft
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         continue-on-error: true
         with:
